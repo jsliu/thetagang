@@ -90,6 +90,7 @@ from thetagang_nt.portfolio import (
     price,
     proposal_legs,
     scenario_metrics,
+    smile_coverage,
     stock_contract,
     stress_pnl,
     symbols_with_open_orders,
@@ -840,8 +841,9 @@ class PortfolioMonitor(Actor):
         self, f: _Families, legs: list[Leg], book: Book, today: date
     ) -> None:
         """Shadow gamma and the SPX +-2% risk matrix, IV held constant and moved
-        along the skew path. Without a spot-vol beta (no VIX history) the skew
-        series are left out: the dashboard shows N/A rather than a guess."""
+        along the skew path: the spot-vol beta moves its level, each held expiry's
+        PM smile its per-strike shape. Without a spot-vol beta (no VIX history) the
+        skew series are left out: the dashboard shows N/A rather than a guess."""
         for row, (metric, note) in enumerate(SCENARIO_NOTES.items(), 1):
             f.set(
                 "scenario_note",
@@ -849,6 +851,14 @@ class PortfolioMonitor(Actor):
                 row,
                 metric=metric,
                 note=note,
+            )
+        smiles = {k: smile for k, (_, smile) in self._smiles.items() if smile}
+        coverage = smile_coverage(legs, book, smiles)
+        if coverage is not None:
+            f.set(
+                "scenario_smile_coverage",
+                "Share of options inside their expiry's measured smile",
+                coverage,
             )
         paths = {"constant": 0.0}
         if self._iv_beta is not None:
@@ -859,7 +869,8 @@ class PortfolioMonitor(Actor):
             )
             paths["skew"] = self._iv_beta
         for iv, beta in paths.items():
-            matrix, points = scenario_metrics(self.cache, legs, book, today, beta)
+            skew = smiles if iv == "skew" else None  # standard greeks: IV held
+            matrix, points = scenario_metrics(self.cache, legs, book, today, beta, skew)
             for metric, by_shock in matrix.items():
                 for shock, value in by_shock.items():
                     if value is not None:

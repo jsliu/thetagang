@@ -46,6 +46,15 @@ class Smile:
                 return v0 + (v1 - v0) * (m - m0) / (m1 - m0)
         return pts[-1][1]  # unreachable: m < the last point
 
+    def roll(self, strike: float, underlying: float, move: float) -> float:
+        """IV change (a fraction) as the strike's moneyness slides along the smile
+        when the underlying moves by `move` (sticky delta); 0 past the quoted
+        strikes on both sides, where iv_at is flat."""
+        if underlying <= 0 or underlying * (1 + move) <= 0:
+            return 0.0
+        after = math.log(strike / (underlying * (1 + move)))
+        return self.iv_at(after) - self.iv_at(math.log(strike / underlying))
+
 
 def strikes_around(
     listed: list[float], underlying: float, offsets: tuple[float, ...]
@@ -110,11 +119,7 @@ def sticky_gaps(
     def shift(p: Any, x: float) -> float:
         """IV points as the strike's moneyness moves along its expiry's smile."""
         smile = smiles.get(p.leg.expiry)
-        if smile is None or p.und * (1 + x) <= 0:
-            return 0.0
-        before = math.log(p.leg.strike / p.und)
-        after = math.log(p.leg.strike / (p.und * (1 + x)))
-        return (smile.iv_at(after) - smile.iv_at(before)) * 100
+        return 0.0 if smile is None else smile.roll(p.leg.strike, p.und, x) * 100
 
     gaps = {}
     for x in moves:

@@ -10,7 +10,7 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from nautilus_trader.cache.cache import Cache
 from nautilus_trader.core.nautilus_pyo3 import (
@@ -29,6 +29,11 @@ from nautilus_trader.model.identifiers import (
 from nautilus_trader.model.instruments import Equity, OptionContract
 
 from thetagang_nt.rules import Leg, Unit, option_label, target_resizes, volga
+
+if TYPE_CHECKING:
+    from thetagang_nt.pm.core.surface import Smile
+
+Smiles = dict[tuple[str, date], "Smile"]  # (underlying symbol, expiry) -> its smile
 
 # ------------------------------------------------------------ the trade plan
 
@@ -473,10 +478,13 @@ def _reprice(
     use_beta: bool,
     today: date,
     iv_beta: float = 0.0,
+    smiles: Smiles | None = None,
 ) -> tuple[float, float, float | None]:
     """(P&L, vega $ per vol point, |vega|-weighted IV) after the move. Each option's
     IV shifts by iv_beta x its underlying's move: 0 is constant IV (the standard
-    greeks); a spot-vol beta (about -1) is the skew path, IV up as SPX falls."""
+    greeks); a spot-vol beta (about -1) is the skew path, IV up as SPX falls. With
+    `smiles`, a leg whose expiry has one also slides along it as its moneyness moves
+    (sticky delta): the beta moves the level, the smile the per-strike shape."""
     total = vega = iv_sum = weight = 0.0
     for leg in legs:
         row = book.by_symbol.get(leg.symbol)
@@ -492,9 +500,11 @@ def _reprice(
             continue
         years = years_to(cache.instrument(leg.instrument_id), today)
         call = leg.right == "C"
-        # ponytail: one parallel shift per underlying (index spot-vol beta x its own
-        # move); no per-strike skew or term structure. Use the PM smile if that matters.
-        vol = max(g.vol + iv_beta * m, MIN_VOL)
+        # ponytail: legs without a smile (index options, not yet measured, past its
+        # strikes) get the level shift only; no term structure across expiries
+        smile = smiles.get((leg.symbol, leg.expiry)) if smiles else None
+        roll = smile.roll(leg.strike, g.underlying, m) if smile else 0.0
+        vol = max(g.vol + iv_beta * m + roll, MIN_VOL)
         # moved minus unmoved, both from the same model: no move, no P&L (the
         # calculator's own price uses other conventions and would add an offset)
         moved = black_scholes_greeks(
@@ -556,30 +566,51 @@ def curve(cache: Cache, legs: list[Leg], book: Book, today: date) -> dict[float,
     }
 
 
+def smile_coverage(legs: list[Leg], book: Book, smiles: Smiles) -> float | None:
+    """Share of the book's priced options inside their expiry's quoted smile: the
+    rest get no per-strike skew, so a low share understates it. None without any."""
+    inside = [
+        (s := smiles.get((leg.symbol, leg.expiry))) is not None
+        and s.covers(math.log(leg.strike / g.underlying))
+        for leg in legs
+        if leg.is_option
+        and leg.symbol in book.by_symbol
+        and (g := book.greeks.get(leg.instrument_id)) is not None
+        and g.underlying > 0
+    ]
+    return sum(inside) / len(inside) if inside else None
+
+
 SHOCK = 0.02  # the SPX +-2% scenarios
 STEP = 0.0025  # finite-difference step for delta and gamma, a fraction of SPX
 SHADOW_MOVES = tuple(i / 1000 for i in range(-20, 21, 5))  # SPX -2% .. +2%
 
 
 def scenario_metrics(
-    cache: Cache, legs: list[Leg], book: Book, today: date, iv_beta: float
+    cache: Cache,
+    legs: list[Leg],
+    book: Book,
+    today: date,
+    iv_beta: float,
+    smiles: Smiles | None = None,
 ) -> tuple[dict[str, dict[str, float | None]], dict[float, tuple[float, float]]]:
     """calculateScenarioMetrics: the book revalued at SPX now, +2% and -2% (beta-
-    weighted, as the stress table), IV held (iv_beta 0) or moved along the skew path.
+        weighted, as the stress table), IV held (iv_beta 0) or moved along the skew path:
+    the spot-vol beta moves its level, each leg's expiry smile (if given) its shape.
 
-    Delta and gamma are finite differences of that P&L per SPX point, so on the skew
-    path they are the shadow (IV-adjusted) delta and gamma: they carry vega x dIV/dSPX
-    and vanna, not only Black-Scholes gamma at a fixed IV. Up gamma is the average
-    gamma from now to +2%, down gamma from -2% to now.
+        Delta and gamma are finite differences of that P&L per SPX point, so on the skew
+        path they are the shadow (IV-adjusted) delta and gamma: they carry vega x dIV/dSPX
+        and vanna, not only Black-Scholes gamma at a fixed IV. Up gamma is the average
+        gamma from now to +2%, down gamma from -2% to now.
 
-    Returns ({metric: {shock: value}}, {SPX level: (gamma, P&L)} over -2% .. +2%)."""
+        Returns ({metric: {shock: value}}, {SPX level: (gamma, P&L)} over -2% .. +2%)."""
     s, h = book.spx, STEP
     memo: dict[float, tuple[float, float, float | None]] = {}
 
     def at(x: float) -> tuple[float, float, float | None]:
         key = round(x, 6)
         if key not in memo:
-            memo[key] = _reprice(cache, legs, book, x, True, today, iv_beta)
+            memo[key] = _reprice(cache, legs, book, x, True, today, iv_beta, smiles)
         return memo[key]
 
     def delta(x: float) -> float:  # SPX delta: $ per SPX point

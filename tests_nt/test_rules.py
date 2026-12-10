@@ -663,6 +663,52 @@ def test_shadow_gamma_matches_bs_at_constant_iv_and_moves_iv_on_the_skew() -> No
     assert len(curve_flat) == len(curve_skew) == 9
 
 
+def test_the_pm_smile_adds_per_strike_skew_on_top_of_the_level() -> None:
+    import math
+
+    from thetagang_nt.pm.core.surface import Smile
+
+    put_skew = Smile(((-0.1, 0.40), (0.0, 0.35), (0.1, 0.30)))  # IV down with K/S
+    # spot -2.4% -> the 40 strike moves to ln(40/39.04) moneyness, lower on the smile
+    expected = 0.35 - 0.5 * math.log(40 / 39.04) - 0.35
+    assert put_skew.roll(40.0, 40.0, -0.024) == pytest.approx(expected)
+    assert put_skew.roll(40.0, 40.0, 0.0) == 0.0
+    assert put_skew.roll(80.0, 40.0, -0.024) == 0.0  # past the quoted strikes: flat
+
+    pytest.importorskip("nautilus_trader")
+    from datetime import UTC, datetime
+
+    from thetagang_nt.portfolio import (
+        Book,
+        Greeks,
+        SymbolRisk,
+        scenario_metrics,
+        smile_coverage,
+    )
+
+    call = Leg("C40", "AA", "C", 40.0, EXP, 2, 1.0, 2.5)
+    far = Leg("C80", "AA", "C", 80.0, EXP, 1, 0.1, 0.1)
+    greeks = Greeks(0.5, 0.05, -0.02, 0.06, 40.0, 0.35, 2.5)
+    book = Book(
+        spx=7000.0,
+        by_symbol={"AA": SymbolRisk(beta=1.2)},
+        greeks={"C40": greeks, "C80": greeks},
+    )
+    expiry = datetime(EXP.year, EXP.month, EXP.day, tzinfo=UTC)
+    cache = SimpleNamespace(
+        instrument=lambda iid: SimpleNamespace(expiration_utc=expiry)
+    )
+    today, smiles = date(2026, 11, 2), {("AA", EXP): put_skew}
+    level, _ = scenario_metrics(cache, [call], book, today, -1.0)
+    both, _ = scenario_metrics(cache, [call], book, today, -1.0, smiles)
+    # on a drop the call's strike rolls to a lower IV: a long call loses vega P&L
+    assert both["iv"]["down"] < level["iv"]["down"]
+    assert both["pnl"]["down"] < level["pnl"]["down"]
+    assert both["pnl"]["now"] == 0.0
+    assert smile_coverage([call, far], book, smiles) == 0.5  # C80 past the strikes
+    assert smile_coverage([call], book, {}) == 0.0
+
+
 def test_vix_curve_is_zero_today_and_long_vega_gains_on_a_spike() -> None:
     pytest.importorskip("nautilus_trader")
     from datetime import UTC, datetime
