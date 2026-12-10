@@ -451,11 +451,33 @@ def symbols_with_open_orders(cache: Cache) -> set[str]:
 
 
 def stress_pnl(
-    cache: Cache, legs: list[Leg], book: Book, move: float, use_beta: bool, today: date
+    cache: Cache,
+    legs: list[Leg],
+    book: Book,
+    move: float,
+    use_beta: bool,
+    today: date,
+    iv_beta: float = 0.0,
 ) -> float:
     """P&L if SPX moves by `move` and each underlying by beta x move (or 1 x move),
-    options repriced with Nautilus' Black-Scholes at their current implied vol."""
-    total = 0.0
+    options repriced with Nautilus' Black-Scholes at their current implied vol
+    (`iv_beta` != 0: IV moved along the skew path, see `_reprice`)."""
+    return _reprice(cache, legs, book, move, use_beta, today, iv_beta)[0]
+
+
+def _reprice(
+    cache: Cache,
+    legs: list[Leg],
+    book: Book,
+    move: float,
+    use_beta: bool,
+    today: date,
+    iv_beta: float = 0.0,
+) -> tuple[float, float, float | None]:
+    """(P&L, vega $ per vol point, |vega|-weighted IV) after the move. Each option's
+    IV shifts by iv_beta x its underlying's move: 0 is constant IV (the standard
+    greeks); a spot-vol beta (about -1) is the skew path, IV up as SPX falls."""
+    total = vega = iv_sum = weight = 0.0
     for leg in legs:
         row = book.by_symbol.get(leg.symbol)
         if row is None:
@@ -470,14 +492,23 @@ def stress_pnl(
             continue
         years = years_to(cache.instrument(leg.instrument_id), today)
         call = leg.right == "C"
+        # ponytail: one parallel shift per underlying (index spot-vol beta x its own
+        # move); no per-strike skew or term structure. Use the PM smile if that matters.
+        vol = max(g.vol + iv_beta * m, MIN_VOL)
         # moved minus unmoved, both from the same model: no move, no P&L (the
         # calculator's own price uses other conventions and would add an offset)
-        moved, now = (
-            black_scholes_greeks(spot, RATE, RATE, g.vol, call, leg.strike, years).price
-            for spot in (g.underlying * (1 + m), g.underlying)
+        moved = black_scholes_greeks(
+            g.underlying * (1 + m), RATE, RATE, vol, call, leg.strike, years
         )
-        total += leg.qty * leg.multiplier * (moved - now)
-    return total
+        now = black_scholes_greeks(
+            g.underlying, RATE, RATE, g.vol, call, leg.strike, years
+        ).price
+        size = leg.qty * leg.multiplier
+        total += size * (moved.price - now)
+        vega += size * moved.vega
+        iv_sum += abs(size * moved.vega) * vol
+        weight += abs(size * moved.vega)
+    return total, vega, (iv_sum / weight if weight else None)
 
 
 def vix_pnl(
@@ -523,6 +554,60 @@ def curve(cache: Cache, legs: list[Leg], book: Book, today: date) -> dict[float,
         round(book.spx * (1 + m), 2): stress_pnl(cache, legs, book, m, True, today)
         for m in CURVE_MOVES
     }
+
+
+SHOCK = 0.02  # the SPX +-2% scenarios
+STEP = 0.0025  # finite-difference step for delta and gamma, a fraction of SPX
+SHADOW_MOVES = tuple(i / 1000 for i in range(-20, 21, 5))  # SPX -2% .. +2%
+
+
+def scenario_metrics(
+    cache: Cache, legs: list[Leg], book: Book, today: date, iv_beta: float
+) -> tuple[dict[str, dict[str, float | None]], dict[float, tuple[float, float]]]:
+    """calculateScenarioMetrics: the book revalued at SPX now, +2% and -2% (beta-
+    weighted, as the stress table), IV held (iv_beta 0) or moved along the skew path.
+
+    Delta and gamma are finite differences of that P&L per SPX point, so on the skew
+    path they are the shadow (IV-adjusted) delta and gamma: they carry vega x dIV/dSPX
+    and vanna, not only Black-Scholes gamma at a fixed IV. Up gamma is the average
+    gamma from now to +2%, down gamma from -2% to now.
+
+    Returns ({metric: {shock: value}}, {SPX level: (gamma, P&L)} over -2% .. +2%)."""
+    s, h = book.spx, STEP
+    memo: dict[float, tuple[float, float, float | None]] = {}
+
+    def at(x: float) -> tuple[float, float, float | None]:
+        key = round(x, 6)
+        if key not in memo:
+            memo[key] = _reprice(cache, legs, book, x, True, today, iv_beta)
+        return memo[key]
+
+    def delta(x: float) -> float:  # SPX delta: $ per SPX point
+        return (at(x + h)[0] - at(x - h)[0]) / (2 * h * s)
+
+    def gamma(x: float) -> float:  # SPX delta change per SPX point
+        return (at(x + h)[0] - 2 * at(x)[0] + at(x - h)[0]) / (h * s) ** 2
+
+    shocks = {"now": 0.0, "up": SHOCK, "down": -SHOCK}
+    out: dict[str, dict[str, float | None]] = {
+        "spx_delta": {k: delta(x) for k, x in shocks.items()},
+        "beta_delta_dollars": {k: delta(x) * s * (1 + x) for k, x in shocks.items()},
+        "gamma": {k: gamma(x) for k, x in shocks.items()},
+        "gamma_path": {
+            "now": gamma(0.0),
+            "up": (delta(SHOCK) - delta(0.0)) / (SHOCK * s),
+            "down": (delta(0.0) - delta(-SHOCK)) / (SHOCK * s),
+        },
+        "vega": {k: at(x)[1] for k, x in shocks.items()},
+        "iv": {k: _points(at(x)[2]) for k, x in shocks.items()},
+        "pnl": {k: at(x)[0] for k, x in shocks.items()},
+    }
+    points = {round(s * (1 + x), 2): (gamma(x), at(x)[0]) for x in SHADOW_MOVES}
+    return out, points
+
+
+def _points(iv: float | None) -> float | None:
+    return None if iv is None else iv * 100  # vol points, as the $/vol pt rows
 
 
 def vix_curve(

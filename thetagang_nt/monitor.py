@@ -89,6 +89,7 @@ from thetagang_nt.portfolio import (
     parity_partner,
     price,
     proposal_legs,
+    scenario_metrics,
     stock_contract,
     stress_pnl,
     symbols_with_open_orders,
@@ -119,6 +120,7 @@ from thetagang_nt.rules import (
     recommend,
     short_pnl,
     side_weight,
+    spot_vol_beta,
     structure_figures,
     structure_label,
     symbol_adjustment,
@@ -386,6 +388,18 @@ class _Families:
         fam.add_metric(list(labels.values()), float(value))
 
 
+# The Notes column of the dashboard's SPX +-2% risk matrix
+SCENARIO_NOTES = {
+    "spx_delta": "$ per SPX point. Skew columns add vega x dIV/dSPX (shadow delta)",
+    "beta_delta_dollars": "SPX delta x the SPX level at that shock",
+    "gamma": "Delta change per SPX point there. Skew columns: shadow gamma",
+    "gamma_path": "Up gamma (now to +2%), down gamma (-2% to now): asymmetry",
+    "vega": "$ per vol point, repriced at the shocked spot and IV",
+    "iv": "|Vega|-weighted IV, vol points (skew: IV up as SPX falls)",
+    "pnl": "Skew minus constant = the IV move's P&L (net short vega loses on a drop)",
+}
+
+
 def take_profit_text(a: Action) -> str:
     """As the old bot printed it: "buy <= $0.10", "sell >= $4.40", "n/a", "-"."""
     if a.kind in BY_HAND or a.kind in ("calendar/diagonal", "group"):
@@ -450,6 +464,7 @@ class PortfolioMonitor(Actor):
         self._closes: dict[InstrumentId, dict[date, float]] = {}
         self._betas: dict[str, float] = {}
         self._beta_day: date | None = None
+        self._iv_beta: float | None = None  # spot-vol beta, from VIX vs SPX
         self._busy = False
         self._rules = rules
         # legs -> (what the strategy's rules would do, take-profit), set by _actions
@@ -635,7 +650,7 @@ class PortfolioMonitor(Actor):
 
     async def _load_betas(self, symbols: list[str], today: date) -> None:
         start = self.clock.utc_now() - timedelta(days=365)
-        for iid in [SPX] + [underlying_id(s) for s in symbols]:
+        for iid in [SPX, VIX] + [underlying_id(s) for s in symbols]:
             if self.cache.instrument(iid) is None:
                 continue  # IB couldn't resolve it: beta falls back to 1
             try:
@@ -653,6 +668,7 @@ class PortfolioMonitor(Actor):
             betas[s] = 1.0 if beta is None else beta
         if spx:  # only a successful SPX load counts as today's betas
             self._betas, self._beta_day = betas, today
+            self._iv_beta = spot_vol_beta(self._closes.get(VIX, {}), spx)
             self.cache.add(BETAS_KEY, json.dumps(betas).encode())
 
     # ------------------------------------------------------------ metrics
@@ -818,6 +834,53 @@ class PortfolioMonitor(Actor):
                     move=f"{move:+.0%}",
                     betas=basis,
                 )
+        self._scenarios(f, legs, book, today)
+
+    def _scenarios(
+        self, f: _Families, legs: list[Leg], book: Book, today: date
+    ) -> None:
+        """Shadow gamma and the SPX +-2% risk matrix, IV held constant and moved
+        along the skew path. Without a spot-vol beta (no VIX history) the skew
+        series are left out: the dashboard shows N/A rather than a guess."""
+        for row, (metric, note) in enumerate(SCENARIO_NOTES.items(), 1):
+            f.set(
+                "scenario_note",
+                "Notes of the SPX +-2% matrix (value: row order)",
+                row,
+                metric=metric,
+                note=note,
+            )
+        paths = {"constant": 0.0}
+        if self._iv_beta is not None:
+            f.set(
+                "spot_vol_beta",
+                "IV change per unit SPX return (1y daily VIX vs SPX)",
+                self._iv_beta,
+            )
+            paths["skew"] = self._iv_beta
+        for iv, beta in paths.items():
+            matrix, points = scenario_metrics(self.cache, legs, book, today, beta)
+            for metric, by_shock in matrix.items():
+                for shock, value in by_shock.items():
+                    if value is not None:
+                        f.set(
+                            "scenario_risk",
+                            "Book revalued at SPX now / +2% / -2%, IV constant or skew",
+                            value,
+                            metric=metric,
+                            shock=shock,
+                            iv=iv,
+                        )
+            for level, (g, pnl) in points.items():
+                for metric, value in (("gamma", g), ("pnl", pnl)):
+                    f.set(
+                        "scenario_curve",
+                        "Gamma and P&L across SPX -2% .. +2%, IV constant or skew",
+                        value,
+                        metric=metric,
+                        iv=iv,
+                        spx=f"{level:.0f}",
+                    )
 
     # ------------------------------------------- what the old bot also showed
 

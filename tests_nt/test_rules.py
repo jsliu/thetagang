@@ -610,6 +610,59 @@ def test_pnl_curve_spans_spx_and_is_zero_today() -> None:
     assert points[7700.0] > 0 > points[6300.0]  # a long call: up the curve to the right
 
 
+def test_spot_vol_beta_recovers_the_slope_of_vix_on_spx() -> None:
+    import math
+
+    from thetagang_nt.rules import spot_vol_beta
+
+    spx, vix, s, v = {}, {}, 7000.0, 20.0
+    for day in range(60):
+        r = 0.01 * math.sin(day)  # SPX log return; VIX -1 point per +1%
+        s, v = s * math.exp(r), v - 100 * r
+        spx[day], vix[day] = s, v
+    assert spot_vol_beta(vix, spx) == pytest.approx(-1.0, rel=1e-6)
+    assert spot_vol_beta({0: 20.0}, {0: 7000.0}) is None
+
+
+def test_shadow_gamma_matches_bs_at_constant_iv_and_moves_iv_on_the_skew() -> None:
+    pytest.importorskip("nautilus_trader")
+    from datetime import UTC, datetime
+
+    from thetagang_nt.portfolio import (
+        RATE,
+        Book,
+        Greeks,
+        SymbolRisk,
+        black_scholes_greeks,
+        scenario_metrics,
+        years_to,
+    )
+
+    call = Leg("C40", "AA", "C", 40.0, EXP, 2, 1.0, 2.5)
+    greeks = Greeks(0.5, 0.05, -0.02, 0.06, 40.0, 0.35, 2.5)
+    book = Book(
+        spx=7000.0, by_symbol={"AA": SymbolRisk(beta=1.2)}, greeks={"C40": greeks}
+    )
+    expiry = datetime(EXP.year, EXP.month, EXP.day, tzinfo=UTC)
+    ins = SimpleNamespace(expiration_utc=expiry)
+    cache = SimpleNamespace(instrument=lambda iid: ins)
+    today = date(2026, 11, 2)
+    flat, curve_flat = scenario_metrics(cache, [call], book, today, 0.0)
+    skew, curve_skew = scenario_metrics(cache, [call], book, today, -1.0)
+
+    bs = black_scholes_greeks(40.0, RATE, RATE, 0.35, True, 40.0, years_to(ins, today))
+    size, scale = 2 * 100.0, 1.2 * 40.0 / 7000.0  # as build_book: SPX terms
+    assert flat["spx_delta"]["now"] == pytest.approx(bs.delta * size * scale, rel=1e-3)
+    assert flat["gamma"]["now"] == pytest.approx(bs.gamma * size * scale**2, rel=1e-2)
+    assert flat["pnl"]["now"] == skew["pnl"]["now"] == 0.0
+    # long call, long vega: IV falls on the way up and rises on the way down
+    assert skew["spx_delta"]["now"] < flat["spx_delta"]["now"]  # shadow delta
+    assert skew["iv"]["down"] > flat["iv"]["down"] > skew["iv"]["up"]
+    assert skew["pnl"]["down"] > flat["pnl"]["down"]
+    assert flat["gamma_path"]["up"] > 0 and flat["gamma_path"]["down"] > 0
+    assert len(curve_flat) == len(curve_skew) == 9
+
+
 def test_vix_curve_is_zero_today_and_long_vega_gains_on_a_spike() -> None:
     pytest.importorskip("nautilus_trader")
     from datetime import UTC, datetime

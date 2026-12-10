@@ -780,6 +780,21 @@ def compute_beta(
     return float(np.cov(a, b)[0][1] / np.var(b, ddof=1))
 
 
+def spot_vol_beta(
+    vix_closes: dict[Any, float], index_closes: dict[Any, float]
+) -> float | None:
+    """IV change (a fraction: 0.01 = one vol point) per unit SPX log return: the
+    slope of daily VIX changes on SPX returns. It sets the skew path the shadow
+    gamma scenarios move IV along (typically about -1: SPX -1% -> IV +1 point).
+    None below 20 shared dates."""
+    dates = sorted(set(vix_closes) & set(index_closes))
+    if len(dates) < 20:
+        return None
+    iv = np.diff([vix_closes[d] / 100 for d in dates])
+    spx = np.diff(np.log([index_closes[d] for d in dates]))
+    return float(np.cov(iv, spx)[0][1] / np.var(spx, ddof=1))
+
+
 def realized_move(closes: dict[Any, float], days: int = 21) -> float | None:
     """The typical (one standard deviation) daily move, a fraction, over the last
     `days` daily log returns; None with fewer closes."""
