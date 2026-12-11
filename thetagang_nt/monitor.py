@@ -63,7 +63,14 @@ from thetagang_nt.pm.core.scenarios import RATE as SCENARIO_RATE
 from thetagang_nt.pm.core.scenarios import PriceModel, repriced
 from thetagang_nt.pm.core.scenarios import grid as scenario_grid
 from thetagang_nt.pm.core.strategy_id import Seen, auto_ids
-from thetagang_nt.pm.core.surface import Smile, measure, sticky_gaps, strikes_around
+from thetagang_nt.pm.core.quality import spread_pct
+from thetagang_nt.pm.core.surface import (
+    MIN_POINTS,
+    Smile,
+    measure,
+    sticky_gaps,
+    strikes_around,
+)
 from thetagang_nt.pm.core.valuation import forward
 from thetagang_nt.pm.long_options import signals as long_options
 from thetagang_nt.pm.long_options import vix as long_vix
@@ -1330,6 +1337,7 @@ class PortfolioMonitor(Actor):
     ) -> Smile | None:
         und = price(self.cache, underlying_id(symbol))
         if not und:
+            self.log.info(f"No smile for {symbol} {expiry}: no underlying price")
             return None
         dte = (expiry - today).days
         if self._smile_chain_day.get((symbol, expiry)) != today:
@@ -1355,13 +1363,29 @@ class PortfolioMonitor(Actor):
             if (k >= und, k) in options
         ]
         await self._fresh_quotes({iid for _, _, iid in picks})
-        return measure(
-            [(k, call, self._quote(iid)) for k, call, iid in picks],
+        rows = [(k, call, self._quote(iid)) for k, call, iid in picks]
+        smile = measure(
+            rows,
             und,
             dte / 365,
             PriceModel(self._dividends[symbol]).after(today, 0),
             self._pm.wide_spread,
         )
+        if smile is None:
+            no_bid = sum(not q.bid for _, _, q in rows)
+            wide = sum(
+                bool(q.bid) and (p is None or p > self._pm.wide_spread)
+                for _, _, q in rows
+                for p in [spread_pct(q)]
+            )
+            self.log.info(
+                f"No smile for {symbol} {expiry}: {len(options)} listed, "
+                f"{len(picks)} picked around {und:.2f}, {no_bid} without a bid, "
+                f"{wide} wider than {self._pm.wide_spread:.0%}, "
+                f"{len(picks) - no_bid - wide} usable before the IV solve "
+                f"(needs {MIN_POINTS})"
+            )
+        return smile
 
     def _price_model_of(self, symbol: str) -> PriceModel | None:
         """American for equity and ETF options once their dividends are known;
