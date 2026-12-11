@@ -1659,6 +1659,8 @@ def test_smile_strikes_are_the_listed_ones_nearest_the_moves():
     assert strikes_around(listed, 100.0, off) == [90.0, 95.0, 100.0, 105.0, 110.0]
     assert strikes_around([100.0], 100.0, off) == [100.0]  # sparse: fewer strikes
     assert strikes_around([], 100.0, off) == []
+    cheap = [10.0, 12.5, 15.0, 17.5, 20.0, 22.5, 25.0]  # moves land on 15 and 17.5
+    assert strikes_around(cheap, 15.32, off) == [10.0, 12.5, 15.0, 17.5, 20.0]
 
 
 def test_smile_recovers_the_vols_and_leaves_out_bad_quotes():

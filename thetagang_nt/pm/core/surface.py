@@ -59,12 +59,15 @@ class Smile:
 def strikes_around(
     listed: list[float], underlying: float, offsets: tuple[float, ...]
 ) -> list[float]:
-    """The listed strikes nearest these moves from the underlying."""
+    """The listed strikes nearest these moves from the underlying; when moves
+    share a strike (a cheap stock's strikes are wide apart), the listed strikes
+    nearest the underlying instead, so the smile still gets enough points."""
     if not listed:
         return []
-    return sorted(
-        {min(listed, key=lambda k: abs(k - underlying * (1 + x))) for x in offsets}
-    )
+    picks = {min(listed, key=lambda k: abs(k - underlying * (1 + x))) for x in offsets}
+    if len(picks) < len(offsets):
+        picks = set(sorted(listed, key=lambda k: abs(k - underlying))[: len(offsets)])
+    return sorted(picks)
 
 
 def measure(
