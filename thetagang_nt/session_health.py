@@ -5,6 +5,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+# nautilus's name for IB in account IDs (adapters.interactive_brokers.common.IB)
+ISSUER = "INTERACTIVE_BROKERS"
+
 
 class IBSessionHealth:
     def __init__(
@@ -39,7 +42,7 @@ class IBSessionHealth:
             accounts = [
                 account.id
                 for account in cache.accounts()
-                if account.id.get_issuer() == "IB"
+                if account.id.get_issuer() == ISSUER
             ]
             observed_account = accounts[0] if len(accounts) == 1 else None
         except Exception:  # noqa: BLE001 - health telemetry must fail closed

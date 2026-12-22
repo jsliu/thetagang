@@ -1,6 +1,8 @@
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 from thetagang_nt.session_health import IBSessionHealth
 
 
@@ -39,7 +41,7 @@ def health(
     return instance, gauges[0]
 
 
-def cache(*account_ids, issuer="IB"):
+def cache(*account_ids, issuer="INTERACTIVE_BROKERS"):
     accounts = [
         SimpleNamespace(
             id=SimpleNamespace(
@@ -129,3 +131,25 @@ def test_session_health_fails_closed_when_connection_check_raises(monkeypatch):
     assert metric.samples == {
         (("account", "DU123"), ("client_id", "42"), ("role", "trade")): 0
     }
+
+
+def test_session_health_ignores_another_brokers_account(monkeypatch):
+    session_health, metric = health(monkeypatch)
+
+    session_health.refresh_from_cache(cache("DU123", issuer="SIM"))
+
+    assert list(metric.samples.values()) == [0]
+
+
+def test_session_health_accepts_the_account_id_nautilus_builds(monkeypatch):
+    # "IB" was assumed here once: the check could never read healthy
+    pytest.importorskip("nautilus_trader")
+    from nautilus_trader.adapters.interactive_brokers.common import IB
+    from nautilus_trader.model.identifiers import AccountId
+
+    session_health, metric = health(monkeypatch)
+    account = SimpleNamespace(id=AccountId(f"{IB}-DU123"))
+
+    session_health.refresh_from_cache(SimpleNamespace(accounts=lambda: [account]))
+
+    assert list(metric.samples.values()) == [1]
