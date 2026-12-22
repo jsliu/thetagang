@@ -43,6 +43,7 @@ from thetagang_nt.pm.core.assess import assess
 from thetagang_nt.pm.core.iv_model import IvHistory, IvModel, build
 from thetagang_nt.pm.core.profit import capture_ratio, value_bounds
 from thetagang_nt.pm.core.quality import Quote, is_wide, leg_flags, wide_legs
+from thetagang_nt.pm.core.plain import headline, review_text
 from thetagang_nt.pm.core.review import (
     P0,
     P1,
@@ -1749,6 +1750,8 @@ class PortfolioMonitor(Actor):
                 signals=signals_text(found),
                 flags="; ".join(a.flags) or "-",
                 bot=bot,
+                headline=headline(s.lstrip("^"), out),
+                message=review_text(st, found, bot),
             )
             net = a.net or {}
             for field, value in (

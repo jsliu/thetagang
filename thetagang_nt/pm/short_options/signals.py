@@ -20,6 +20,7 @@ from thetagang_nt.pm.core.review import (
     class_change,
     ex_dividend,
     hard_signals,
+    in_days,
     liquidity,
     outcome,
 )
@@ -33,6 +34,8 @@ CAPTURE_ACTIONS = (
     "default preference to close",
     "normally close",
 )
+
+KINDS = {"C": "call", "P": "put"}
 
 
 @dataclass(frozen=True)
@@ -67,7 +70,11 @@ def signals(s: StrategyState, lim: ShortLimits = ShortLimits()) -> list[Signal]:
             action = CAPTURE_ACTIONS[min(n, len(CAPTURE_ACTIONS)) - 1]
             out.append(
                 Signal(
-                    P1, "premium captured", f"{captured:.0%} of the credit: {action}"
+                    P1,
+                    "premium captured",
+                    f"{captured:.0%} of the credit: {action}",
+                    f"You've already kept {captured:.0%} of the premium you collected;"
+                    f" the rule here says: {action}.",
                 )
             )
     # P1 [S2]: DTE band of the front short leg
@@ -87,7 +94,8 @@ def signals(s: StrategyState, lim: ShortLimits = ShortLimits()) -> list[Signal]:
         else:
             act = None
         if act:
-            out.append(Signal(P1, "DTE band", f"{front} days left: {act}"))
+            plain = f"It expires {in_days(front)}; the rule here says: {act}."
+            out.append(Signal(P1, "DTE band", f"{front} days left: {act}", plain))
     # P1 [S3]: the loss multiple
     if s.value_exec is not None:
         m = loss_multiple(s.value_exec, s.net_debit)
@@ -98,6 +106,7 @@ def signals(s: StrategyState, lim: ShortLimits = ShortLimits()) -> list[Signal]:
                     P1,
                     "loss multiple",
                     f"loss {m:.2f}x the credit (level {lim.loss_multiples[n - 1]:g})",
+                    f"You're down {m:.1f} times the premium you collected.",
                 )
             )
     # P1 [S4]: assignment exposure, near expiry here; before an ex-date below
@@ -110,6 +119,8 @@ def signals(s: StrategyState, lim: ShortLimits = ShortLimits()) -> list[Signal]:
                         P1,
                         "assignment exposure",
                         f"short {x.strike:g}{x.right} in the money, {x.dte} days left",
+                        f"Your short {x.strike:g} {KINDS[x.right]} is in the money and"
+                        f" expires {in_days(x.dte)}, so you could be assigned.",
                     )
                 )
     # P2 [S5]: a short strike tested (in the money counts)
@@ -124,6 +135,12 @@ def signals(s: StrategyState, lim: ShortLimits = ShortLimits()) -> list[Signal]:
                         "short strike tested",
                         f"short {x.strike:g}{x.right} {where}"
                         f" ({lim.tested_horizon}-day moves)",
+                        f"The price has gone past your short {x.strike:g}"
+                        f" {KINDS[x.right]}'s strike."
+                        if k < 0
+                        else f"The price is close to your short {x.strike:g}"
+                        f" {KINDS[x.right]}'s strike: a normal"
+                        f" {lim.tested_horizon}-day move could reach it.",
                     )
                 )
     out += class_change(s) + liquidity(s)

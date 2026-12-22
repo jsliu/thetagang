@@ -19,6 +19,7 @@ from thetagang_nt.pm.core.review import (
     class_change,
     ex_dividend,
     hard_signals,
+    in_days,
     liquidity,
     outcome,
 )
@@ -78,17 +79,36 @@ def profit_signals(s: StrategyState, lim: SignalLimits) -> list[Signal]:
         if n:
             stage = ("begin", "detailed", "high-priority")[min(n, 3) - 1]
             out.append(
-                Signal(P1, "profit level", f"{gain:+.0%} on the debit: {stage} review")
+                Signal(
+                    P1,
+                    "profit level",
+                    f"{gain:+.0%} on the debit: {stage} review",
+                    f"You're up {gain:.0%} on what you paid, a good time to think"
+                    " about taking some profit.",
+                )
             )
         if s.max_profit:
             share = (s.value_exec - s.net_debit) / s.max_profit
             if share >= lim.spread_max_profit:
-                out.append(Signal(P1, "profit level", f"{share:.0%} of max profit"))
+                plain = (
+                    "It's already worth its maximum profit or more, so there may be"
+                    " little left to gain by waiting."
+                    if share >= 1
+                    else f"You've already made {share:.0%} of the most this trade can earn."
+                )
+                out.append(
+                    Signal(P1, "profit level", f"{share:.0%} of max profit", plain)
+                )
     elif s.value_exec is not None and s.net_debit < 0:
         captured = (-s.net_debit - (-s.value_exec)) / -s.net_debit
         if _level(captured, lim.credit_levels):
             out.append(
-                Signal(P1, "profit level", f"{captured:.0%} of the credit captured")
+                Signal(
+                    P1,
+                    "profit level",
+                    f"{captured:.0%} of the credit captured",
+                    f"You've already kept {captured:.0%} of the premium you collected.",
+                )
             )
     return out
 
@@ -100,7 +120,15 @@ def time_signals(s: StrategyState, lim: SignalLimits) -> list[Signal]:
     window = dte_window(s.initial_dte, lim.dte_windows)
     if s.dte_front > window:
         return []
-    return [Signal(P1, "DTE window", f"{s.dte_front} days left (review at {window})")]
+    return [
+        Signal(
+            P1,
+            "DTE window",
+            f"{s.dte_front} days left (review at {window})",
+            f"It expires {in_days(s.dte_front)}. Time decay speeds up from here, so"
+            " decide whether to keep, roll or close it.",
+        )
+    ]
 
 
 def near_expiry_signals(s: StrategyState, lim: SignalLimits) -> list[Signal]:
@@ -115,6 +143,9 @@ def near_expiry_signals(s: StrategyState, lim: SignalLimits) -> list[Signal]:
                         P1,
                         "near expiry",
                         f"short {leg.strike:g} near the money, {leg.dte} days left",
+                        f"The option you sold at {leg.strike:g} expires"
+                        f" {in_days(leg.dte)} and the price is right around that"
+                        " strike, so it could go either way.",
                     )
                 )
     return out
@@ -125,7 +156,15 @@ def drift_signals(s: StrategyState, lim: SignalLimits) -> list[Signal]:
     remaining reward (T8)."""
     out: list[Signal] = []
     if s.single_long_delta is not None and abs(s.single_long_delta) > lim.delta_review:
-        out.append(Signal(P2, "delta", f"|delta| {abs(s.single_long_delta):.2f}"))
+        d = abs(s.single_long_delta)
+        out.append(
+            Signal(
+                P2,
+                "delta",
+                f"|delta| {d:.2f}",
+                f"It now moves almost like the stock itself (delta {d:.2f}).",
+            )
+        )
     if (
         lim.delta_drift is not None
         and s.net_delta is not None
@@ -134,16 +173,35 @@ def drift_signals(s: StrategyState, lim: SignalLimits) -> list[Signal]:
     ):
         drift = abs(s.net_delta - s.entry_delta)
         if drift > lim.delta_drift * s.entry_gross_delta:
-            out.append(Signal(P2, "delta drift", f"{drift:,.0f} shares since entry"))
+            out.append(
+                Signal(
+                    P2,
+                    "delta drift",
+                    f"{drift:,.0f} shares since entry",
+                    "Its exposure to the stock has shifted by about"
+                    f" {drift:,.0f} shares since you opened it.",
+                )
+            )
     out += class_change(s) + liquidity(s)
     gt = s.gt_h.get(lim.gt_horizon)
     if s.cls == LONG and gt is not None and gt < lim.gt_review:
         out.append(
-            Signal(P2, "efficiency", f"GT_{lim.gt_horizon} {gt:.2f}: decay beats gamma")
+            Signal(
+                P2,
+                "efficiency",
+                f"GT_{lim.gt_horizon} {gt:.2f}: decay beats gamma",
+                "Time decay is costing more than you'd expect to gain from price moves.",
+            )
         )
     rr = s.remaining_reward_risk
     if rr is not None and rr < lim.remaining_reward_risk:
-        out.append(Signal(P2, "low remaining reward", f"reward/risk {rr:.2f}"))
+        plain = (
+            f"There's little left to gain: about ${rr:.2f} for every $1 still at risk."
+            if rr > 0
+            else "Its price is outside the range it can be worth at expiry, so treat the"
+            " quotes with care."
+        )
+        out.append(Signal(P2, "low remaining reward", f"reward/risk {rr:.2f}", plain))
     return out
 
 

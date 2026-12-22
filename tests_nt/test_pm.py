@@ -553,6 +553,8 @@ def test_the_monitor_sends_each_strategy_to_its_manager():
     assert info["credit spread"]["signals"] == (
         "P1 premium captured: 60% of the credit: review"
     )
+    assert info["credit spread"]["headline"] == "AA is due for a review"
+    assert "already kept 60% of the premium" in info["credit spread"]["message"]
     fields = {
         (s.labels["strategy"].split("-")[1], s.labels["field"]): s.value
         for s in f.by_name["pm"].samples

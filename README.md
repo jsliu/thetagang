@@ -319,7 +319,7 @@ Alerts are sent 09:30–16:00 New York time on weekdays, repeated at most every
 | SPX delta out of band | \|beta delta $\| outside the neutral band for an hour with `dry_run = false` |
 | stress loss | a −10% SPX move (beta-weighted) would lose more than 5% of net liquidation (15 min) |
 | order sent | the bot sent a real (not dry-run) order in the last 10 minutes |
-| PM review | a strategy has an open P0 or P1 Portfolio Manager review (not "data unreliable"): the message names the strategy, its signals and what the bot's rules say |
+| PM review | a strategy has an open P0 or P1 Portfolio Manager review (not "data unreliable"): one message per position says in plain English what you hold, why it came up and what the bot's rules say (`pm/core/plain.py`; each signal's sentence is its `plain` text) |
 
 The dashboard (everything the old bot printed):
 

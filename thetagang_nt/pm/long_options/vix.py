@@ -24,6 +24,7 @@ from thetagang_nt.pm.core.review import (
     Signal,
     StrategyState,
     hard_signals,
+    in_days,
     outcome,
 )
 from thetagang_nt.pm.long_options.signals import (
@@ -62,12 +63,26 @@ def vix_signals(s: StrategyState, lim: VixLimits = VixLimits()) -> list[Signal]:
         if n:
             stage = PROFIT_STAGES[min(n, len(PROFIT_STAGES)) - 1]
             out.append(
-                Signal(P1, "VIX profit level", f"{r:+.0%} on the debit: {stage}")
+                Signal(
+                    P1,
+                    "VIX profit level",
+                    f"{r:+.0%} on the debit: {stage}",
+                    f"You're up {r:.0%} on what you paid. VIX gains tend to fade"
+                    f" fast; the rule here says: {stage}.",
+                )
             )
         n = sum(r <= x for x in lim.loss_levels)
         if n:
             stage = LOSS_STAGES[min(n, len(LOSS_STAGES)) - 1]
-            out.append(Signal(P1, "VIX loss review", f"{r:+.0%} on the debit: {stage}"))
+            out.append(
+                Signal(
+                    P1,
+                    "VIX loss review",
+                    f"{r:+.0%} on the debit: {stage}",
+                    f"You're down {-r:.0%} on what you paid; the rule here says:"
+                    f" {stage}.",
+                )
+            )
     if s.dte_front is not None and s.dte_front <= lim.review_dte:
         out.append(
             Signal(
@@ -75,6 +90,8 @@ def vix_signals(s: StrategyState, lim: VixLimits = VixLimits()) -> list[Signal]:
                 "VIX time review",
                 f"{s.dte_front} days left (review at {lim.review_dte}):"
                 " close or roll before the last trading session",
+                f"It expires {in_days(s.dte_front)}. Close or roll it before the last"
+                " trading session, because the settlement price can jump.",
             )
         )
     return out
