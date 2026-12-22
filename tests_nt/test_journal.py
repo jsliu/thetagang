@@ -54,7 +54,7 @@ def journal():
     j = Journal(DSN)
     db = j._db()
     db.execute(
-        "TRUNCATE decisions, snapshots, strategy_legs, strategies, iv_history, forecasts, leg_marks, roll_forecasts"
+        "TRUNCATE decisions, snapshots, strategy_legs, strategies, iv_history, forecasts, leg_marks, roll_forecasts, alert_state"
     )
     yield j
     j.close()
@@ -288,3 +288,10 @@ def test_kept_premium_counts_closed_option_legs_once(journal):
     held(d3, ("MS-group-1", "my group", regrouped))
     # 0.21 x 2 kept + (2.50 - 1.00) bought back; the regrouped 200C still held
     assert journal.kept_premium() == {"MS": pytest.approx(42.0 + 150.0)}
+
+
+def test_what_telegram_was_told_survives_a_restart(journal):
+    assert journal.alert_state() is None
+    for clock in (1.0, 2.5):
+        journal.save_alert_state({"clock": clock, "reviews": {"AA-1": {"told": {}}}})
+    assert journal.alert_state() == {"clock": 2.5, "reviews": {"AA-1": {"told": {}}}}

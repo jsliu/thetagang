@@ -40,9 +40,11 @@ from thetagang_nt.journal import (
 )
 from thetagang_nt.pm.core.american import schedule
 from thetagang_nt.pm.core.assess import assess
+from thetagang_nt.pm.core.efficiency import market_open
 from thetagang_nt.pm.core.iv_model import IvHistory, IvModel, build
 from thetagang_nt.pm.core.profit import capture_ratio, value_bounds
 from thetagang_nt.pm.core.quality import Quote, is_wide, leg_flags, wide_legs
+from thetagang_nt.pm.core.alerts import Review, ReviewAlerts, urgent
 from thetagang_nt.pm.core.plain import headline, review_text
 from thetagang_nt.pm.core.review import (
     P0,
@@ -469,6 +471,7 @@ class PortfolioMonitor(Actor):
         self._pm_known: dict[str, Seen] = {}  # IDs without a journal
         self._pm_cls: dict[str, str | None] = {}  # last class, for class-change signals
         self._pm_last: dict[str, tuple] = {}  # last (outcome, signals): log changes
+        self._alerts: ReviewAlerts | None = None  # what Telegram was told
         self._snapshot = _Snapshot()
         self._closes: dict[InstrumentId, dict[date, float]] = {}
         self._betas: dict[str, float] = {}
@@ -1569,6 +1572,7 @@ class PortfolioMonitor(Actor):
         roll_rows: list[RollForecast] = []
         rescan = timedelta(minutes=self._pm.roll_rescan_mins)
         rows, decisions, counts = [], [], dict.fromkeys((P0, P1, P2), 0)
+        reviews: dict[str, Review] = {}
         for sid, (s, und, st, fig, bot) in zip(ids, entries, strict=True):
             closes = self._closes.get(underlying_id(s), {})
             move = realized_move(closes, self._pm.realized_vol_days)
@@ -1750,8 +1754,12 @@ class PortfolioMonitor(Actor):
                 signals=signals_text(found),
                 flags="; ".join(a.flags) or "-",
                 bot=bot,
-                headline=headline(s.lstrip("^"), out),
-                message=review_text(st, found, bot),
+            )
+            reviews[sid] = Review(
+                found,
+                out != "REVIEW - data unreliable",
+                headline(s.lstrip("^"), out),
+                review_text(st, urgent(found), bot),
             )
             net = a.net or {}
             for field, value in (
@@ -1958,6 +1966,29 @@ class PortfolioMonitor(Actor):
                 n,
                 priority=priority,
             )
+        if self._alerts is None:
+            alerts = ReviewAlerts()
+            if self._journal is not None:
+                try:
+                    alerts.state = self._journal.alert_state() or alerts.state
+                    self._alerts = alerts
+                except Exception as e:  # noqa: BLE001 - try again next cycle
+                    self.log.warning(f"Alert state unreadable: {e!r}")
+            else:
+                self._alerts = alerts
+        if self._alerts is not None:
+            if market_open(now):
+                self._alerts.update(now, reviews)
+            for sid, (head, message) in self._alerts.messages().items():
+                f.set(
+                    "pm_alert",
+                    "A review to tell you about: its text changes only for a new or"
+                    " worse reason, and once a day",
+                    1,
+                    strategy=sid,
+                    headline=head,
+                    message=message,
+                )
         f.set("pm_strategies", "Strategies the Portfolio Manager follows", len(rows))
         for name, value, vid, source, meaning in self._pm.params():
             f.set(
@@ -1980,6 +2011,8 @@ class PortfolioMonitor(Actor):
                 self._journal.record_forecasts(forecasts, marks, roll_rows, today, now)
                 if decisions:
                     self._journal.decide(decisions, now)
+                if self._alerts is not None:
+                    self._journal.save_alert_state(self._alerts.state)
             except Exception as e:  # noqa: BLE001 - the dashboard never depends on it
                 self._pm_last.clear()  # retry the decision rows next cycle
                 self.log.warning(f"Journal not written: {e!r}")

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from thetagang_nt.pm.core.alerts import ReviewAlerts
 from thetagang_nt.pm.core.classify import (
     LONG,
     MIXED,
@@ -534,6 +535,7 @@ def test_the_monitor_sends_each_strategy_to_its_manager():
         _closes={},
         _pm_cls={},
         _pm_last={},
+        _alerts=ReviewAlerts(),
         _rolls={},
         _iv_hist={},
         _iv_models={},
@@ -553,8 +555,15 @@ def test_the_monitor_sends_each_strategy_to_its_manager():
     assert info["credit spread"]["signals"] == (
         "P1 premium captured: 60% of the credit: review"
     )
-    assert info["credit spread"]["headline"] == "AA is due for a review"
-    assert "already kept 60% of the premium" in info["credit spread"]["message"]
+    assert "pm_alert" not in f.by_name  # a new reason waits 15 minutes
+    told = {"told": {"x": 1}, "seen": {"x": 0.0}, "since": {}, "day": "", "opened": ""}
+    fake._alerts.state["reviews"]["AA-x-1"] = {**told, "headline": "H", "message": "M"}
+    g_ = _Families()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("thetagang_nt.monitor.market_open", lambda now: False)
+        PortfolioMonitor._portfolio_manager(fake, g_, entries, book_greeks, TODAY)
+    (alert,) = g_.by_name["pm_alert"].samples
+    assert alert.labels == {"strategy": "AA-x-1", "headline": "H", "message": "M"}
     fields = {
         (s.labels["strategy"].split("-")[1], s.labels["field"]): s.value
         for s in f.by_name["pm"].samples
@@ -659,6 +668,7 @@ def test_a_default_risk_budget_applies_unless_a_strategy_sets_its_own():
             _closes={},
             _pm_cls={},
             _pm_last={},
+            _alerts=ReviewAlerts(),
             _rolls={},
             _iv_hist={},
             _iv_models={},
@@ -766,6 +776,7 @@ def test_the_monitor_sends_vix_calls_to_the_vix_rules():
         _closes={},
         _pm_cls={},
         _pm_last={},
+        _alerts=ReviewAlerts(),
         _rolls={},
         _iv_hist={},
         _iv_models={},
@@ -1438,6 +1449,7 @@ def test_the_monitor_reports_both_views_side_by_side():
         _closes={underlying_id("AA"): closes},
         _pm_cls={},
         _pm_last={},
+        _alerts=ReviewAlerts(),
         _rolls={},
         _iv_model_of=lambda *a: model,
         _dividends={},
@@ -1780,6 +1792,7 @@ def test_the_monitor_measures_one_smile_per_cycle_and_publishes_the_gap(monkeypa
         _closes={},
         _pm_cls={},
         _pm_last={},
+        _alerts=ReviewAlerts(),
         _rolls={},
         _smiles={("AA", EXP): (NOW, smile)},
         _dividends={"AA": ()},
@@ -2080,6 +2093,7 @@ def test_the_monitor_records_the_forward_test_only_on_good_quotes():
             _closes={},
             _pm_cls={},
             _pm_last={},
+            _alerts=ReviewAlerts(),
             _rolls={"AA-long-call-1": RollScan(scan_at or now, [candidate])},
             _smiles={},
             _dividends={},

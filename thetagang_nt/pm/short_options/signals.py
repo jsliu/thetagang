@@ -75,6 +75,7 @@ def signals(s: StrategyState, lim: ShortLimits = ShortLimits()) -> list[Signal]:
                     f"{captured:.0%} of the credit: {action}",
                     f"You've already kept {captured:.0%} of the premium you collected;"
                     f" the rule here says: {action}.",
+                    level=n,
                 )
             )
     # P1 [S2]: DTE band of the front short leg
@@ -95,7 +96,10 @@ def signals(s: StrategyState, lim: ShortLimits = ShortLimits()) -> list[Signal]:
             act = None
         if act:
             plain = f"It expires {in_days(front)}; the rule here says: {act}."
-            out.append(Signal(P1, "DTE band", f"{front} days left: {act}", plain))
+            stage = sum(front <= x for x in lim.dte_bands)
+            out.append(
+                Signal(P1, "DTE band", f"{front} days left: {act}", plain, stage)
+            )
     # P1 [S3]: the loss multiple
     if s.value_exec is not None:
         m = loss_multiple(s.value_exec, s.net_debit)
@@ -107,6 +111,7 @@ def signals(s: StrategyState, lim: ShortLimits = ShortLimits()) -> list[Signal]:
                     "loss multiple",
                     f"loss {m:.2f}x the credit (level {lim.loss_multiples[n - 1]:g})",
                     f"You're down {m:.1f} times the premium you collected.",
+                    level=n,
                 )
             )
     # P1 [S4]: assignment exposure, near expiry here; before an ex-date below

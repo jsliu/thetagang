@@ -78,6 +78,10 @@ CREATE TABLE IF NOT EXISTS decisions (
     bot_action text,
     your_action text
 );
+CREATE TABLE IF NOT EXISTS alert_state (   -- one row: what Telegram was told (pm.core.alerts)
+    id boolean PRIMARY KEY DEFAULT true CHECK (id),
+    state jsonb NOT NULL
+);
 CREATE TABLE IF NOT EXISTS iv_history (    -- for the IV-change distribution (M8)
     contract text NOT NULL,
     day date NOT NULL,
@@ -385,6 +389,17 @@ class Journal:
             (ids,),
         )
         return {r[0]: (float(r[1]), r[2]) for r in rows}
+
+    def alert_state(self) -> dict[str, Any] | None:
+        row = self._db().execute("SELECT state FROM alert_state").fetchone()
+        return row[0] if row else None
+
+    def save_alert_state(self, state: dict[str, Any]) -> None:
+        self._db().execute(
+            "INSERT INTO alert_state (state) VALUES (%s)"
+            " ON CONFLICT (id) DO UPDATE SET state = excluded.state",
+            (json.dumps(state),),
+        )
 
     def decide(
         self, rows: list[tuple[str, str, list[dict], str]], now: datetime

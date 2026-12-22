@@ -15,15 +15,13 @@ With dry_run (the default) orders are logged and counted, never sent."""
 from __future__ import annotations
 
 import asyncio
-import functools
 import json
 import math
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-import pandas as pd
 from nautilus_trader.common.events import TimeEvent
 from nautilus_trader.model.enums import OptionKind, OrderSide, TimeInForce
 from nautilus_trader.model.events import OrderAccepted
@@ -40,6 +38,7 @@ from prometheus_client import Counter, Gauge
 from thetagang_nt import aio
 from thetagang_nt.config import DiscretionaryConfig, PreTradeSectionConfig, TradeConfig
 from thetagang_nt.monitor import BETAS_KEY
+from thetagang_nt.pm.core.efficiency import market_open
 from thetagang_nt.portfolio import (
     INDEX_CONTRACTS,
     SPX,
@@ -121,17 +120,6 @@ def plan_status(status: str) -> None:
 
 class NoContract(Exception):
     """Nothing suitable to trade: logged, the position is left for next run."""
-
-
-@functools.cache
-def _nyse() -> Any:  # building the calendar takes a second: once
-    import exchange_calendars
-
-    return exchange_calendars.get_calendar("XNYS")
-
-
-def market_open(now: datetime) -> bool:
-    return bool(_nyse().is_open_on_minute(pd.Timestamp(now).floor("min")))
 
 
 class Discretionary(Strategy):

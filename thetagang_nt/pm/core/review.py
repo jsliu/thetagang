@@ -40,6 +40,7 @@ class Signal:
     name: str
     detail: str  # compact, for the dashboard
     plain: str = field(default="", compare=False)  # a sentence, for the alert
+    level: int = field(default=1, compare=False)  # higher: a worse stage of it
 
 
 @dataclass(frozen=True)

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 
 import exchange_calendars as xcals
@@ -24,6 +24,10 @@ HORIZONS = (1, 5, 10)  # trading days
 @lru_cache(maxsize=1)
 def _xnys() -> xcals.ExchangeCalendar:
     return xcals.get_calendar("XNYS")
+
+
+def market_open(now: datetime) -> bool:
+    return bool(_xnys().is_open_on_minute(pd.Timestamp(now).floor("min")))
 
 
 @lru_cache(maxsize=4096)

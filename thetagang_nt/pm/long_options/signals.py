@@ -85,6 +85,7 @@ def profit_signals(s: StrategyState, lim: SignalLimits) -> list[Signal]:
                     f"{gain:+.0%} on the debit: {stage} review",
                     f"You're up {gain:.0%} on what you paid, a good time to think"
                     " about taking some profit.",
+                    level=n,
                 )
             )
         if s.max_profit:

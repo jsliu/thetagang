@@ -309,7 +309,7 @@ folder and sends the alerts to Telegram. To change them, edit
 `grafana/provisioning/alerting/rules.yaml` there.
 
 Alerts are sent 09:30–16:00 New York time on weekdays, repeated at most every
-4 hours while they last:
+4 hours while they last (PM reviews: once a day):
 
 | Alert | Fires when |
 |---|---|
@@ -319,7 +319,7 @@ Alerts are sent 09:30–16:00 New York time on weekdays, repeated at most every
 | SPX delta out of band | \|beta delta $\| outside the neutral band for an hour with `dry_run = false` |
 | stress loss | a −10% SPX move (beta-weighted) would lose more than 5% of net liquidation (15 min) |
 | order sent | the bot sent a real (not dry-run) order in the last 10 minutes |
-| PM review | a strategy has an open P0 or P1 Portfolio Manager review (not "data unreliable"): one message per position says in plain English what you hold, why it came up and what the bot's rules say (`pm/core/plain.py`; each signal's sentence is its `plain` text) |
+| PM review | a position has an urgent (P0) or important (P1) review reason that is new, or worse than when you were last told, and has lasted 15 minutes of market time. One message per position, repeated once a day at 09:45 with fresh numbers; moving numbers alone send nothing. The all-clear comes once every such reason has been gone for 30 minutes. While a position's data is unreliable nothing changes. Rules in `pm/core/alerts.py`, wording in `pm/core/plain.py`; the journal keeps what was told over a restart |
 
 The dashboard (everything the old bot printed):
 

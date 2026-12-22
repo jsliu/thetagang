@@ -69,6 +69,7 @@ def vix_signals(s: StrategyState, lim: VixLimits = VixLimits()) -> list[Signal]:
                     f"{r:+.0%} on the debit: {stage}",
                     f"You're up {r:.0%} on what you paid. VIX gains tend to fade"
                     f" fast; the rule here says: {stage}.",
+                    level=n,
                 )
             )
         n = sum(r <= x for x in lim.loss_levels)
@@ -81,6 +82,7 @@ def vix_signals(s: StrategyState, lim: VixLimits = VixLimits()) -> list[Signal]:
                     f"{r:+.0%} on the debit: {stage}",
                     f"You're down {-r:.0%} on what you paid; the rule here says:"
                     f" {stage}.",
+                    level=n,
                 )
             )
     if s.dte_front is not None and s.dte_front <= lim.review_dte:
